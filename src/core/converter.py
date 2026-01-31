@@ -425,6 +425,8 @@ class TanaToObsidian:
 
         Returns None if download fails or images are disabled.
         """
+        if self.settings.dry_run:
+            return None
         # Check if image downloading is enabled
         if not self.settings.download_images:
             return None
@@ -1082,12 +1084,13 @@ class TanaToObsidian:
 
                 content_parts.append('\n\n'.join(sections))
 
-            # Write file
-            folder.mkdir(parents=True, exist_ok=True)
-            file_path = folder / f'{filename}.md'
+            if not self.settings.dry_run:
+                # Write file
+                folder.mkdir(parents=True, exist_ok=True)
+                file_path = folder / f'{filename}.md'
 
-            with open(file_path, 'w', encoding='utf-8') as f:
-                f.write('\n'.join(content_parts))
+                with open(file_path, 'w', encoding='utf-8') as f:
+                    f.write('\n'.join(content_parts))
 
         return single_count, merged_count
 
@@ -1239,6 +1242,9 @@ class TanaToObsidian:
         if children_content:
             content_parts.append(children_content)
 
+        if self.settings.dry_run:
+            return str(folder / f'{filename}.md')
+
         # Write file
         folder.mkdir(parents=True, exist_ok=True)
         file_path = folder / f'{filename}.md'
@@ -1275,12 +1281,13 @@ class TanaToObsidian:
         if body_content:
             content_parts.append(body_content)
 
-        # Write file
-        folder.mkdir(parents=True, exist_ok=True)
-        file_path = folder / filename
+        if not self.settings.dry_run:
+            # Write file
+            folder.mkdir(parents=True, exist_ok=True)
+            file_path = folder / filename
 
-        with open(file_path, 'w', encoding='utf-8') as f:
-            f.write('\n'.join(content_parts))
+            with open(file_path, 'w', encoding='utf-8') as f:
+                f.write('\n'.join(content_parts))
 
         return tagged_nodes
 
@@ -1352,8 +1359,9 @@ class TanaToObsidian:
             self.build_indices()
             self.check_cancelled()
 
-            # Create output directories
-            self.output_dir.mkdir(parents=True, exist_ok=True)
+            if not self.settings.dry_run:
+                # Create output directories
+                self.output_dir.mkdir(parents=True, exist_ok=True)
 
             # Get daily notes folder from day tag's configured folder (or default)
             daily_notes_dir = self.output_dir
@@ -1539,14 +1547,16 @@ class TanaToObsidian:
                     # Determine output folder for untagged library nodes
                     if self.settings.untagged_library_folder:
                         output_folder = self.output_dir / self.settings.untagged_library_folder
-                        output_folder.mkdir(parents=True, exist_ok=True)
+                        if not self.settings.dry_run:
+                            output_folder.mkdir(parents=True, exist_ok=True)
                     else:
                         output_folder = self.output_dir
 
-                    # Write file
-                    file_path = output_folder / f'{filename}.md'
-                    with open(file_path, 'w', encoding='utf-8') as f:
-                        f.write('\n'.join(content_parts))
+                    if not self.settings.dry_run:
+                        # Write file
+                        file_path = output_folder / f'{filename}.md'
+                        with open(file_path, 'w', encoding='utf-8') as f:
+                            f.write('\n'.join(content_parts))
 
                     referenced_count += 1
 

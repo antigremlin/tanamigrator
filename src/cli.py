@@ -249,6 +249,33 @@ def _make_progress_printer(quiet: bool):
     return _printer
 
 
+def _summarize_folder_counts(converter, result) -> dict:
+    output_dir = converter.output_dir
+    folder_counts = {}
+
+    daily_notes_dir = output_dir
+    if converter.day_tag_id and converter.day_tag_id in converter.supertag_folders:
+        folder_name = converter.supertag_folders[converter.day_tag_id]
+        if folder_name:
+            daily_notes_dir = output_dir / folder_name
+
+    if result.daily_notes_count:
+        folder_counts[daily_notes_dir] = folder_counts.get(daily_notes_dir, 0) + result.daily_notes_count
+
+    for _, entries in converter.pending_merges.items():
+        folder = entries[0][2] if entries else output_dir
+        folder_counts[folder] = folder_counts.get(folder, 0) + 1
+
+    if result.referenced_nodes_count:
+        if converter.settings.untagged_library_folder:
+            ref_folder = output_dir / converter.settings.untagged_library_folder
+        else:
+            ref_folder = output_dir
+        folder_counts[ref_folder] = folder_counts.get(ref_folder, 0) + result.referenced_nodes_count
+
+    return folder_counts
+
+
 def _parse_args(argv: List[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Convert a Tana JSON export to Obsidian-compatible markdown."
@@ -408,22 +435,12 @@ def main(argv: List[str] | None = None) -> int:
 
     final_configs = [config for config in config_by_id.values() if config.include]
 
-    if args.dry_run:
-        print("Dry run: no files will be written.")
-        print(f"Input JSON: {json_path}")
-        if args.out:
-            print(f"Output dir: {args.out.expanduser().resolve()}")
-        print(f"Supertags selected: {len(final_configs)}")
-        for config in sorted(final_configs, key=lambda c: c.supertag_name.lower()):
-            folder = config.output_folder or "(root)"
-            print(f"- {config.supertag_name} (id={config.supertag_id}) -> {folder}")
-        return 0
-
     settings = ConversionSettings(
         json_path=json_path,
-        output_dir=args.out.expanduser().resolve(),
+        output_dir=(args.out.expanduser().resolve() if args.out else Path.cwd().resolve()),
         supertag_configs=final_configs,
         download_images=bool(config.get("download_images", args.download_images)),
+        dry_run=args.dry_run,
         include_library_nodes=bool(
             config.get("include_library_nodes", args.include_library_nodes)
         ),
@@ -442,6 +459,29 @@ def main(argv: List[str] | None = None) -> int:
     if not result.success:
         print(f"Conversion failed: {result.error_message}", file=sys.stderr)
         return 1
+
+    if args.dry_run:
+        folder_counts = _summarize_folder_counts(converter, result)
+        total_files = sum(folder_counts.values())
+
+        print("Dry run: no files will be written.")
+        print(f"Input JSON: {json_path}")
+        print(f"Output dir: {settings.output_dir}")
+        print(f"Total files: {total_files}")
+        print("Files by folder:")
+
+        def _relative_label(path: Path) -> str:
+            if path == settings.output_dir:
+                return "(root)"
+            try:
+                return f"{path.relative_to(settings.output_dir)}/"
+            except ValueError:
+                return f"{path}/"
+
+        for folder, count in sorted(folder_counts.items(), key=lambda item: str(_relative_label(item[0]))):
+            print(f"- {_relative_label(folder)} {count}")
+
+        return 0
 
     if not args.quiet:
         print("")

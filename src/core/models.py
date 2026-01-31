@@ -59,6 +59,7 @@ class ConversionSettings:
 
     # Global options
     download_images: bool = True
+    dry_run: bool = False  # If True, skip writing files and downloading attachments
     include_library_nodes: bool = True  # Include referenced nodes without supertags
     attachments_folder: str = "Attachments"  # Subfolder for images/attachments
     untagged_library_folder: str = ""  # Subfolder for untagged library nodes (empty = root)
