@@ -15,6 +15,7 @@ dev = [
 
 [project.scripts]
 tana-to-obsidian = "src.main:main"
+tana-to-obsidian-cli = "src.cli:main"
 
 [build-system]
 requires = ["setuptools>=61.0"]

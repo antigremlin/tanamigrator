@@ -61,6 +61,34 @@ python -m src.main
    - Click Convert and watch the progress
 6. **Open in Obsidian**: Point Obsidian to your output directory
 
+## CLI Usage
+
+You can also run conversions from the command line:
+
+```bash
+# List discovered supertags
+tana-to-obsidian-cli --json /path/to/export.json --list-supertags
+
+# Convert with defaults (includes most supertags)
+tana-to-obsidian-cli --json /path/to/export.json --out /path/to/output
+
+# Convert selected supertags with custom folders
+tana-to-obsidian-cli \
+  --json /path/to/export.json \
+  --out /path/to/output \
+  --supertags "day,task,project" \
+  --folder "day=Daily Notes" \
+  --folder "task=Tasks" \
+  --folder "project=Projects"
+```
+
+Useful options:
+- `--no-download-images`
+- `--no-include-library-nodes`
+- `--no-ignore-trash`
+- `--attachments-folder "Attachments"`
+- `--untagged-library-folder "Untagged"`
+
 ## Conversion Details
 
 ### What Gets Converted
