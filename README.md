@@ -72,6 +72,9 @@ tana-to-obsidian-cli --json /path/to/export.json --list-supertags
 # Convert with defaults (includes most supertags)
 tana-to-obsidian-cli --json /path/to/export.json --out /path/to/output
 
+# Dry run (prints resolved supertags without writing files)
+tana-to-obsidian-cli --json /path/to/export.json --out /path/to/output --dry-run
+
 # Convert selected supertags with custom folders
 tana-to-obsidian-cli \
   --json /path/to/export.json \
@@ -88,6 +91,37 @@ Useful options:
 - `--no-ignore-trash`
 - `--attachments-folder "Attachments"`
 - `--untagged-library-folder "Untagged"`
+
+### CLI Config File
+
+You can provide a JSON config file to select supertags, set folder mappings,
+and override field mappings:
+
+```json
+{
+  "supertags": ["day", "task", "project"],
+  "exclude_supertags": ["year"],
+  "folders": {
+    "day": "Daily Notes",
+    "task": "Tasks"
+  },
+  "field_mappings": {
+    "task": [
+      {"field": "Done", "frontmatter": "status", "transform": "status"},
+      {"field": "Assignee", "frontmatter": "assignee", "transform": "wikilink"},
+      {"field": "Notes", "include": false}
+    ]
+  }
+}
+```
+
+Supertag and field identifiers can be either names or IDs.
+
+Run with:
+
+```bash
+tana-to-obsidian-cli --json /path/to/export.json --out /path/to/output --config config.json
+```
 
 ## Conversion Details
 

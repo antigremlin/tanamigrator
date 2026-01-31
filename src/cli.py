@@ -4,19 +4,27 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 from typing import Iterable, List, Tuple
 
 from src.core.converter import TanaToObsidian
-from src.core.models import ConversionSettings, SupertagConfig, create_default_supertag_config
+from src.core.models import (
+    ConversionSettings,
+    FieldMapping,
+    SupertagConfig,
+    create_default_supertag_config,
+)
 from src.core.scanner import TanaExportScanner
 
 
-def _split_csv(value: str | None) -> List[str]:
+def _split_csv(value: object) -> List[str]:
     if not value:
         return []
-    return [item.strip() for item in value.split(",") if item.strip()]
+    if isinstance(value, (list, tuple)):
+        return [str(item).strip() for item in value if str(item).strip()]
+    return [item.strip() for item in str(value).split(",") if item.strip()]
 
 
 def _index_supertags(infos) -> Tuple[dict, dict]:
@@ -68,6 +76,138 @@ def _parse_folder_mappings(values: Iterable[str]) -> List[Tuple[str, str]]:
     return mappings
 
 
+def _load_config(path: Path) -> dict:
+    try:
+        with path.open("r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except FileNotFoundError:
+        raise ValueError(f"Config file not found: {path}")
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"Config file is not valid JSON: {exc}")
+
+    if not isinstance(data, dict):
+        raise ValueError("Config file root must be a JSON object.")
+
+    return data
+
+
+def _normalize_field_mappings(raw: object) -> dict:
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError("Config field_mappings must be an object.")
+
+    normalized = {}
+    for tag_key, spec in raw.items():
+        if isinstance(spec, list):
+            entries = spec
+        elif isinstance(spec, dict):
+            if "field" in spec or "id" in spec:
+                entries = [spec]
+            else:
+                entries = []
+                for field_key, settings in spec.items():
+                    if settings is None:
+                        settings = {}
+                    if not isinstance(settings, dict):
+                        raise ValueError(
+                            f"Field mapping for '{tag_key}.{field_key}' must be an object."
+                        )
+                    entry = {"field": field_key}
+                    entry.update(settings)
+                    entries.append(entry)
+        else:
+            raise ValueError(
+                f"Field mappings for '{tag_key}' must be a list or object."
+            )
+
+        normalized[tag_key] = entries
+
+    return normalized
+
+
+def _default_mapping_for_field(field_info) -> FieldMapping:
+    frontmatter = field_info.name.lower().replace(" ", "_")
+    if field_info.field_type == "options_from_supertag":
+        return FieldMapping(
+            field_id=field_info.id,
+            field_name=field_info.name,
+            frontmatter_name=frontmatter,
+            include=True,
+            transform="wikilink",
+        )
+    if field_info.field_type == "system_done":
+        return FieldMapping(
+            field_id=field_info.id,
+            field_name=field_info.name,
+            frontmatter_name="status",
+            include=True,
+            transform="status",
+        )
+    return FieldMapping(
+        field_id=field_info.id,
+        field_name=field_info.name,
+        frontmatter_name=frontmatter,
+        include=True,
+        transform="none",
+    )
+
+
+def _apply_field_mappings(
+    field_mapping_spec: dict,
+    supertag_infos,
+    config_by_id: dict,
+):
+    for tag_token, entries in field_mapping_spec.items():
+        tag_id = _resolve_supertag_tokens([tag_token], supertag_infos)[0]
+        if tag_id not in config_by_id:
+            info = next(info for info in supertag_infos if info.id == tag_id)
+            config = create_default_supertag_config(info)
+            config.include = True
+            config_by_id[tag_id] = config
+
+        config = config_by_id[tag_id]
+        info = next(info for info in supertag_infos if info.id == tag_id)
+
+        fields_by_id = {field.id: field for field in info.fields}
+        fields_by_name = {field.name.lower(): field for field in info.fields}
+        mappings_by_id = {mapping.field_id: mapping for mapping in config.field_mappings}
+
+        for entry in entries:
+            if not isinstance(entry, dict):
+                raise ValueError(
+                    f"Field mapping entries for '{tag_token}' must be objects."
+                )
+            field_token = entry.get("field") or entry.get("id")
+            if not field_token:
+                raise ValueError(
+                    f"Field mapping for '{tag_token}' must include 'field' or 'id'."
+                )
+
+            if field_token in fields_by_id:
+                field_info = fields_by_id[field_token]
+            else:
+                field_info = fields_by_name.get(str(field_token).lower())
+
+            if not field_info:
+                raise ValueError(
+                    f"Unknown field '{field_token}' for supertag '{tag_token}'."
+                )
+
+            mapping = mappings_by_id.get(field_info.id)
+            if not mapping:
+                mapping = _default_mapping_for_field(field_info)
+                config.field_mappings.append(mapping)
+                mappings_by_id[field_info.id] = mapping
+
+            if "frontmatter" in entry:
+                mapping.frontmatter_name = entry["frontmatter"]
+            if "include" in entry:
+                mapping.include = bool(entry["include"])
+            if "transform" in entry:
+                mapping.transform = entry["transform"]
+
+
 def _print_supertags(infos):
     print("Discovered supertags:")
     for info in infos:
@@ -115,10 +255,16 @@ def _parse_args(argv: List[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--json", "-j", required=True, type=Path, help="Path to Tana JSON export")
     parser.add_argument("--out", "-o", type=Path, help="Output directory for markdown files")
+    parser.add_argument("--config", type=Path, help="Path to JSON config file")
     parser.add_argument(
         "--list-supertags",
         action="store_true",
         help="List discovered supertags and exit",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print resolved settings without writing files",
     )
     parser.add_argument(
         "--supertags",
@@ -171,7 +317,7 @@ def _parse_args(argv: List[str] | None = None) -> argparse.Namespace:
 
     args = parser.parse_args(argv)
 
-    if not args.list_supertags and not args.out:
+    if not args.list_supertags and not args.dry_run and not args.out:
         parser.error("--out is required unless --list-supertags is set.")
 
     return args
@@ -185,11 +331,19 @@ def main(argv: List[str] | None = None) -> int:
         print(f"JSON file not found: {json_path}", file=sys.stderr)
         return 2
 
+    config = {}
+    if args.config:
+        try:
+            config = _load_config(args.config.expanduser().resolve())
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+
     progress_cb = _make_progress_printer(args.quiet)
     scanner = TanaExportScanner(
         json_path=json_path,
         progress_callback=progress_cb,
-        ignore_trash=args.ignore_trash,
+        ignore_trash=bool(config.get("ignore_trash", args.ignore_trash)),
     )
     supertag_infos = scanner.scan()
 
@@ -197,24 +351,35 @@ def main(argv: List[str] | None = None) -> int:
         _print_supertags(supertag_infos)
         return 0
 
-    include_tokens = _split_csv(args.supertags)
-    exclude_tokens = _split_csv(args.exclude_supertags)
+    include_tokens = _split_csv(args.supertags or config.get("supertags"))
+    exclude_tokens = _split_csv(args.exclude_supertags or config.get("exclude_supertags"))
+    include_all = bool(config.get("include_all", False) or args.include_all)
+    config_folders = config.get("folders") or {}
+    config_field_mappings = _normalize_field_mappings(config.get("field_mappings"))
+
+    folder_values = list(args.folder)
+    if config_folders:
+        if not isinstance(config_folders, dict):
+            print("Config folders must be an object mapping tag to folder.", file=sys.stderr)
+            return 2
+        for tag, folder in config_folders.items():
+            folder_values.append(f"{tag}={folder}")
 
     try:
         include_ids = _resolve_supertag_tokens(include_tokens, supertag_infos)
         exclude_ids = set(_resolve_supertag_tokens(exclude_tokens, supertag_infos))
-        folder_mappings = _parse_folder_mappings(args.folder)
+        folder_mappings = _parse_folder_mappings(folder_values)
     except ValueError as exc:
         print(str(exc), file=sys.stderr)
         return 2
 
-    if args.include_all:
+    if include_all:
         include_ids = []
 
     configs = _build_supertag_configs(
         infos=supertag_infos,
         include_ids=include_ids,
-        include_all=args.include_all,
+        include_all=include_all,
     )
 
     config_by_id = {config.supertag_id: config for config in configs}
@@ -234,16 +399,38 @@ def main(argv: List[str] | None = None) -> int:
                 config_by_id[resolved_id] = config
             config_by_id[resolved_id].output_folder = folder
 
+    if config_field_mappings:
+        try:
+            _apply_field_mappings(config_field_mappings, supertag_infos, config_by_id)
+        except ValueError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+
     final_configs = [config for config in config_by_id.values() if config.include]
+
+    if args.dry_run:
+        print("Dry run: no files will be written.")
+        print(f"Input JSON: {json_path}")
+        if args.out:
+            print(f"Output dir: {args.out.expanduser().resolve()}")
+        print(f"Supertags selected: {len(final_configs)}")
+        for config in sorted(final_configs, key=lambda c: c.supertag_name.lower()):
+            folder = config.output_folder or "(root)"
+            print(f"- {config.supertag_name} (id={config.supertag_id}) -> {folder}")
+        return 0
 
     settings = ConversionSettings(
         json_path=json_path,
         output_dir=args.out.expanduser().resolve(),
         supertag_configs=final_configs,
-        download_images=args.download_images,
-        include_library_nodes=args.include_library_nodes,
-        attachments_folder=args.attachments_folder,
-        untagged_library_folder=args.untagged_library_folder,
+        download_images=bool(config.get("download_images", args.download_images)),
+        include_library_nodes=bool(
+            config.get("include_library_nodes", args.include_library_nodes)
+        ),
+        attachments_folder=config.get("attachments_folder", args.attachments_folder),
+        untagged_library_folder=config.get(
+            "untagged_library_folder", args.untagged_library_folder
+        ),
     )
 
     converter = TanaToObsidian(
